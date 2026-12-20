@@ -5,13 +5,12 @@ edition = "2021"
 
 [dependencies]
 anyhow = "1"
-pkgar = "0.2"
-pkgar-core = "0.2"
-pkgar-keys = "0.2"
+pkgar = "0.3.4"
+pkgar-core = "0.3.4"
+pkgar-keys = "0.3.4"
 redox_installer = { path = ".." }
 redox_syscall = "0.9"
 toml = "1"
-# TODO: remove after pkgutils update
 futures-channel = "0.3.32"
 
 [target.'cfg(target_os = "redox")'.dependencies]
