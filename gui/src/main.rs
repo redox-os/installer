@@ -10,12 +10,11 @@ use cosmic::{
     Application, ApplicationExt, Core, Element,
 };
 use futures_channel::mpsc;
+use redox_installer::cli::{
+    self, BootTargetConfig, InstallConfig, InstallConfigKind, TargetConfig,
+};
+use redox_installer::sys;
 use std::sync::Arc;
-
-mod sys;
-mod worker;
-pub use sys::*;
-pub use worker::*;
 
 fn main() -> iced::Result {
     let mut settings = app::Settings::default();
@@ -28,22 +27,6 @@ pub enum TargetKind {
     Drive,
     Partition,
     Image,
-}
-
-#[derive(Default, Debug, Clone, PartialEq, Eq)]
-pub struct InstallConfig {
-    kind: InstallConfigKind,
-    live_disk: bool,
-    password_opt: Option<String>,
-}
-
-#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InstallConfigKind {
-    #[default]
-    Desktop,
-    Server,
-    #[cfg(target_os = "redox")]
-    Clone,
 }
 
 #[derive(Debug)]
@@ -139,7 +122,12 @@ impl Window {
 
                         let join_handle = std::thread::spawn(move || {
                             while let Ok((target, boot, profile)) = command_receiver.recv() {
-                                install(target, boot, profile, |message| {
+                                cli::install(target, boot, profile, |result, message| {
+                                    let message = match result {
+                                        Some(true) => Message::Success(message),
+                                        Some(false) => Message::Error(message),
+                                        None => Message::Install(0, message),
+                                    };
                                     message_sender.unbounded_send(message).unwrap();
                                 });
                             }
@@ -176,7 +164,7 @@ impl Application for Window {
     const APP_ID: &'static str = "org.redox-os.InstallerGui";
 
     fn init(core: Core, _flags: ()) -> (Self, Task<Message>) {
-        let (page, disk_paths) = match disk_paths() {
+        let (page, disk_paths) = match sys::disk_paths() {
             Ok(disk_paths) => (Page::Begin(None), disk_paths),
             Err(err) => (Page::Error(err), Vec::new()),
         };
@@ -278,7 +266,7 @@ impl Application for Window {
                     };
                 }
             }
-            Message::DrivePartReload => match disk_paths() {
+            Message::DrivePartReload => match sys::disk_paths() {
                 Ok(disks) => self.disk_paths = disks,
                 Err(e) => eprintln!("{e}"),
             },
@@ -520,7 +508,7 @@ impl Application for Window {
                     }
                 }
                 #[cfg(target_os = "linux")]
-                match ask_root() {
+                match sys::ask_root() {
                     Ok(()) => {
                         if let Some(window_id) = self.core.main_window_id() {
                             return window::close(window_id);
@@ -691,7 +679,7 @@ impl Application for Window {
                         }
                     }
 
-                    if is_root() {
+                    if sys::is_root() {
                         widgets.push(space::vertical().into());
                         let mut rows = row![
                             button::standard("Reload").on_press(Message::DrivePartReload),
@@ -709,7 +697,7 @@ impl Application for Window {
                     widgets.push(text("No matching devices found").into());
                 }
 
-                if !is_root() {
+                if !sys::is_root() {
                     #[cfg(target_os = "linux")]
                     let page = Message::SudoSubmit;
                     #[cfg(target_os = "redox")]
