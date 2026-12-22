@@ -30,6 +30,7 @@ pub fn is_root() -> bool {
     euid == 0
 }
 
+/// Returns (path, is_partition, size)
 pub fn disk_paths() -> Result<Vec<(String, bool, u64)>, String> {
     let mut schemes = Vec::new();
     match fs::read_dir("/scheme/") {

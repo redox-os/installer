@@ -1,9 +1,8 @@
-use crate::{InstallConfig, InstallConfigKind, Message};
+use crate::{try_fast_install, with_redoxfs_mount, with_whole_disk, Config, DiskOption};
 use anyhow::format_err;
 use pkgar::{ext::EntryExt, PackageHead};
 use pkgar_core::PackageSrc;
 use pkgar_keys::PublicKeyFile;
-use redox_installer::{try_fast_install, with_redoxfs_mount, with_whole_disk, Config, DiskOption};
 use std::{
     ffi::OsStr,
     fs::{self, File},
@@ -11,6 +10,25 @@ use std::{
     os::unix::fs::{symlink, MetadataExt, OpenOptionsExt},
     path::Path,
 };
+
+#[derive(Default, Debug, Clone, PartialEq, Eq)]
+pub struct InstallConfig {
+    pub kind: InstallConfigKind,
+    pub live_disk: bool,
+    pub password_opt: Option<String>,
+}
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstallConfigKind {
+    #[default]
+    Desktop,
+    Server,
+    #[cfg(target_os = "redox")]
+    Clone,
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "redox")))]
+compile_error!("Platform is not ported");
 
 pub fn copy_file(src: &Path, dest: &Path, buf: &mut [u8]) -> anyhow::Result<()> {
     if let Some(parent) = dest.parent() {
@@ -207,7 +225,7 @@ impl TargetConfig {
     }
 }
 
-pub(crate) fn install<F: FnMut(Message)>(
+pub fn install<F: FnMut(Option<bool>, String)>(
     target: TargetConfig,
     boot: BootTargetConfig,
     profile: InstallConfig,
@@ -218,9 +236,9 @@ pub(crate) fn install<F: FnMut(Message)>(
     let mut should_install_systemd_boot = false;
     let password_opt = profile.password_opt.filter(|s| !s.is_empty());
     let mut config: Config = match profile.kind {
-        InstallConfigKind::Desktop => toml::from_str(include_str!("../../config/desktop.toml"))
+        InstallConfigKind::Desktop => toml::from_str(include_str!("../config/desktop.toml"))
             .expect("Cannot parse compiled desktop.toml"),
-        InstallConfigKind::Server => toml::from_str(include_str!("../../config/server.toml"))
+        InstallConfigKind::Server => toml::from_str(include_str!("../config/server.toml"))
             .expect("Cannot parse compiled server.toml"),
         #[cfg(target_os = "redox")]
         InstallConfigKind::Clone => {
@@ -232,10 +250,10 @@ pub(crate) fn install<F: FnMut(Message)>(
     macro_rules! message {
         ($($arg:tt)*) => {{
             eprintln!($($arg)*);
-            f(Message::Install(
-                0,
+            f(
+                None,
                 format!($($arg)*)
-            ));
+            );
         }}
     }
 
@@ -265,25 +283,41 @@ pub(crate) fn install<F: FnMut(Message)>(
     message!("Installation progress is in terminal");
 
     // TODO: Show progress
-    match redox_installer::install(config, Path::new(target.install_path())).and_then(|_| {
+    match crate::install(config, Path::new(target.install_path())).and_then(|_| {
         #[cfg(target_os = "linux")]
         if should_install_systemd_boot {
             println!("Installing boot entry to systemd-boot");
-            crate::sys::install_boot_systemd()?;
+            super::sys::install_boot_systemd()?;
         }
         message!("Installation is completed.");
         Ok(())
     }) {
-        Ok(_) => f(Message::Success(format!(
-            "Finished installing in {:.2} seconds",
-            start.elapsed().as_secs_f32()
-        ))),
-        Err(e) => f(Message::Error(format!("Failed installing: {:?}", e))),
+        Ok(_) => f(
+            Some(true),
+            format!(
+                "Finished installing in {:.2} seconds",
+                start.elapsed().as_secs_f32()
+            ),
+        ),
+        Err(e) => f(Some(false), format!("Failed installing: {:?}", e)),
     }
 }
 
-#[allow(unused)]
-pub(crate) fn install_clone_disk<F: FnMut(Message)>(
+#[cfg(not(target_os = "redox"))]
+pub fn install_clone_disk<F: FnMut(Option<bool>, String)>(
+    target: TargetConfig,
+    live: bool,
+    password_opt: Option<String>,
+    mut f: F,
+) {
+    f(
+        Some(false),
+        format!("This operation can only possible inside Redox OS"),
+    );
+}
+
+#[cfg(target_os = "redox")]
+pub fn install_clone_disk<F: FnMut(Option<bool>, String)>(
     target: TargetConfig,
     live: bool,
     password_opt: Option<String>,
@@ -296,10 +330,7 @@ pub(crate) fn install_clone_disk<F: FnMut(Message)>(
     macro_rules! message {
         ($($arg:tt)*) => {{
             eprintln!($($arg)*);
-            f(Message::Install(
-                progress,
-                format!($($arg)*)
-            ));
+            f(None, format!($($arg)*));
         }}
     }
 
@@ -307,16 +338,15 @@ pub(crate) fn install_clone_disk<F: FnMut(Message)>(
 
     message!("Loading bootloader");
     let bootloader_bios = {
-        let path = root_path.join("boot").join("bootloader.bios");
+        let path = root_path.join("usr/lib/boot").join("bootloader.bios");
         if path.exists() {
             match fs::read(&path) {
                 Ok(ok) => ok,
                 Err(err) => {
-                    f(Message::Error(format!(
-                        "{}: failed to read: {}",
-                        path.display(),
-                        err
-                    )));
+                    f(
+                        Some(false),
+                        format!("{}: failed to read: {}", path.display(), err),
+                    );
                     return;
                 }
             }
@@ -327,16 +357,15 @@ pub(crate) fn install_clone_disk<F: FnMut(Message)>(
 
     message!("Loading bootloader.efi");
     let bootloader_efi = {
-        let path = root_path.join("boot").join("bootloader.efi");
+        let path = root_path.join("usr/lib/boot").join("bootloader.efi");
         if path.exists() {
             match fs::read(&path) {
                 Ok(ok) => ok,
                 Err(err) => {
-                    f(Message::Error(format!(
-                        "{}: failed to read: {}",
-                        path.display(),
-                        err
-                    )));
+                    f(
+                        Some(false),
+                        format!("{}: failed to read: {}", path.display(), err),
+                    );
                     return;
                 }
             }
@@ -428,7 +457,7 @@ pub(crate) fn install_clone_disk<F: FnMut(Message)>(
             // Perform config install (after packages have been converted to files)
             message!("Configuring system");
             let cookbook: Option<&'static str> = None;
-            redox_installer::install_dir(config, mount_path, cookbook)
+            crate::install_dir(config, mount_path, cookbook)
                 .map_err(|err| io::Error::new(io::ErrorKind::Other, err))?;
 
             // Install files
@@ -450,18 +479,21 @@ pub(crate) fn install_clone_disk<F: FnMut(Message)>(
 
     match res {
         Ok(()) => {
-            f(Message::Success(format!(
-                "Finished installing in {:?}, ready to reboot",
-                start.elapsed()
-            )));
+            f(
+                Some(true),
+                format!(
+                    "Finished installing in {:?}, ready to reboot",
+                    start.elapsed()
+                ),
+            );
         }
         Err(err) => {
-            f(Message::Error(format!("Failed to install: {}", err)));
+            f(Some(false), format!("Failed to install: {}", err));
         }
     }
 
-    f(Message::Success(format!(
-        "Finished installing in {:?}",
-        start.elapsed()
-    )));
+    f(
+        Some(true),
+        format!("Finished installing in {:?}", start.elapsed()),
+    );
 }

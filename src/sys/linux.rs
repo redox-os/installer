@@ -43,7 +43,7 @@ pub fn install_boot_systemd() -> Result<(), std::io::Error> {
     file.write_fmt(format_args!("title   Redox OS\n"))?;
     file.write_fmt(format_args!(
         "efi     /EFI/redox/{}\n",
-        redox_installer::bootloader_efi_name().unwrap()
+        crate::bootloader_efi_name().unwrap()
     ))?;
     Ok(())
 }
