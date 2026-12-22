@@ -9,7 +9,6 @@ default-run = "redox_installer"
 edition = "2021"
 exclude = [
     "/gui",
-    "/config",
 ]
 
 [[bin]]
@@ -20,7 +19,7 @@ required-features = ["installer"]
 [[bin]]
 name = "redox_installer_tui"
 path = "src/bin/installer_tui.rs"
-required-features = ["installer"]
+required-features = ["cli"]
 
 [lib]
 name = "redox_installer"
@@ -52,6 +51,7 @@ libredox = { version = "0.1", optional = true }
 
 [features]
 default = ["installer", "fuse"]
+cli = ["installer", "fuse"]
 installer = [
     "fatfs",
     "fscommon",

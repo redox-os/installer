@@ -8,7 +8,7 @@ anyhow = "1"
 pkgar = "0.3.4"
 pkgar-core = "0.3.4"
 pkgar-keys = "0.3.4"
-redox_installer = { path = ".." }
+redox_installer = { path = "..", features = ["cli"] }
 redox_syscall = "0.9"
 toml = "1"
 futures-channel = "0.3.32"
