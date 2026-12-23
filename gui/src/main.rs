@@ -502,7 +502,7 @@ impl Application for Window {
             Message::SudoSubmit => {
                 #[cfg(target_os = "redox")]
                 if let Page::Sudo(password) = &self.page {
-                    match ask_root(&password) {
+                    match sys::ask_root(&password) {
                         Ok(()) => self.page = Page::Begin(None),
                         Err(err) => eprintln!("{err}"),
                     }
